@@ -1504,3 +1504,43 @@ GPU 视频层（抓出来只有 DOM 气泡、没有宠物像素），所以「�
 「规矩确实进了每一轮提示词」。另外 `voice` 段（`:1296/:1357/:1373/:1393`）直接用
 `activePersona().text`、不走 `renderPersona`，那条通道没有硬规矩，只靠人设正文里的口语要求。
 
+## 2026-12-01 补充 39：11-26 的两个修复被覆盖回去了 + 表情改本地路径
+
+**现象**
+1. 线上 `GET /api/dsh-shared-brain/status` 里 `proactive.runtime.lastError` 又是
+   `cannot get property "root" without inject`，`fired: 0`、`trackedAgents: 0`；
+   注入的五段提示词里**没有【现在的时间】**，模型只能靠宿主 system-reminder 偶尔带的一行。
+2. 每轮注入的表情图还是 http 地址，DSH 客户端显示「图片无法预览 · <alt>」占位。
+
+**根因**
+1. 补充 34 那批改动（`lib/clock.js`、`lib/cordis-compat.js`、`index.js` 的 clock context、
+   `proactive.js`/`sessions.js` 的 `ownersOf`）**只在当时同步进了安装目录，仓库没提交**。
+   之后按 0.10.42 重打包重装，tgz 里的旧文件把安装产物覆盖回去 → 修复丢失，`ctx.root` 运行时再抛。
+   这次装了 5 个文件也顺手证明了另一件事：**不清仓库就发版，等于把修好的东西再扔一遍。**
+2. 表情走 `builtinEmojiUrl(port, key)` 生成 `http://127.0.0.1:<port>/api/.../emoji/<key>.gif`；
+   而 DSH 的 markdown 渲染只认本地绝对路径，外链图一律降级成占位文案（服务端本身 200 / image/gif 正常）。
+
+**改法**
+- 恢复 11-26 的时钟与 ctx.root 修复，并把它们**真正提交进仓库**（这一步是这次的关键）。
+- `lib/emoji-builtin.js`：
+  - 新增 `export function builtinEmojiLocalMarkdown(key)`，用 `resolveBuiltinAsset(key)` 拿到磁盘绝对路径，
+    输出 `![label](<绝对路径>)`；找不到文件返回空串。
+  - `renderBuiltinEmojiHint(proposal, port)` 的守卫从 `!proposal || !port` 收紧成 `!proposal`
+    （不再依赖 port），每个 key 用 `resolveBuiltinAsset` 取路径后拼 markdown；
+    `port` 参数保留只为不改签名（`void port`）。
+  - `builtinEmojiUrl` / `builtinEmojiMarkdown` 保留：HTTP 路由 `/api/dsh-shared-brain/emoji/<key>.gif` 还在用。
+
+**验证**
+- `node --check` 五个文件全过；MD5 仓库=安装（clock.js `DD23F28E…`、cordis-compat.js `329BAEC3…`、
+  index.js `6530A978…`、proactive.js `C019F6B6…`、sessions.js `4596E710…`、emoji-builtin.js `CAF119F4…`）。
+- reload 后：本轮注入出现「【现在的时间】2026-12-01 周二 14:20（下午）」；
+  `/status` 的 `lastError` → `null`，`reflect.used` 0→1，`memory.total` 863→867。
+- 表情单测（仓库侧 import，`{mode:'auto',limit:3,keys:['okay','nodding','happy']}`）输出
+  `![没问题·应下、没问题](<D:\dsh-repos\dsh-shared-brain-patches\assets\emoji\023.gif>)  …`；
+  reload 后线上注入同步变成本地路径（安装产物下的 `assets/emoji/*.gif`）。
+
+**未验证**
+- 表情图在客户端是不是真的画出来了 —— 服务端与 markdown 形态已确认，实际渲染要人眼确认。
+- 本地绝对路径写进提示词，等于把安装目录暴露给模型；本机单用户可接受，多用户部署要考虑。
+- `proactive` 恢复后第一次真正触发还没等到（`nextFireAt` 在未来一小时窗口内）。
+
