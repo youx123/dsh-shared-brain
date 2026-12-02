@@ -1544,3 +1544,37 @@ GPU 视频层（抓出来只有 DOM 气泡、没有宠物像素），所以「�
 - 本地绝对路径写进提示词，等于把安装目录暴露给模型；本机单用户可接受，多用户部署要考虑。
 - `proactive` 恢复后第一次真正触发还没等到（`nextFireAt` 在未来一小时窗口内）。
 
+## 2026-12-02 补充 40：化形与自省 —— 让「悟」真的能涨
+
+**现象**
+- 境界的第六维「悟」一直是硬编码 0，境界永远卡在「筑基圆满」。
+- 知识库涨到 500 多条，但知识只是躺在库里：没有一条被固化成「遇到这类事该按什么步骤做」的流程。
+- 从不复盘：每天的记了多少、学了什么、哪条毛病又犯了，没有任何地方沉淀。
+
+**根因**
+- 「悟」没有数据源。化形（知识→技能）和自省（每日复盘）这两个能力都不存在。
+- 知识入库是「灌」不是「炼」：只写进 memories，没有提炼成可执行步骤的出口。
+
+**改法**
+- 新增 `lib/forge.js`（化形）：技能存 `storages/dsh-shared-brain/skills.json`，字段 `id/name/when/steps/hits/source/createdAt/updatedAt`；同名覆盖；单条最多 8 步。
+  - 注入两段：`shared-brain:forge`（order 878）给已固化技能摘要；命中时（`matchSkills`）展开步骤。
+  - 匹配用最长公共子串（`longestCommonSubstring` + `overlapScore = nameHit*3 + whenHit*2 + stepHit`），门槛 `nameHit>=3 || whenHit>=3 || stepHit>=4`。第一版按标点切词 + includes，中文整句切不开，三条查询全空 —— 宁可漏不要硬凑，注错技能比不注更糟。
+- 新增 `lib/self-reflect.js`（自省）：自省存 `reflect-log.json`，保留最近 30 篇；`shouldReflect` 的条件是「今天没写过 且（过 21 点 或 距上篇 ≥20 小时）」。
+  - `agent/turn` 钩子里 `void maybeDailyReflect(Date.now(), logger)`，每天最多一篇。
+  - 注入 `shared-brain:self-reflect`（order 877）：最近两篇 + 「今天有没有又栽在同一条」。
+  - 文案是规则拼的，不调模型：今天记了几条、学习额度、技能库空就直接说「等于白记」、主动互动有没有出声、调参有没有真动、提案攒了多少。
+- `lib/cultivation.js` 不改公式，只把「悟」的数据源从 0 换成 `skillCount() + reflectEntryCount()`（`index.js` 的 `cultivationNow()` 与 `bridge.js` 的 `cultivation` 两处同口径）。
+- `lib/bridge.js` 快照新增 `forge: forgeStatus()`、`selfReflect: selfReflectStatus()`，前端能看到条数与最近一篇。
+- `lib/commands.js` 新增 `/shared-memory skill [list|add|rm|show]` 与 `/shared-memory reflect [show|write|list|<日期>]`。
+
+**验证**
+- 六个文件 `node --check` 全过；仓库与安装产物 MD5 一致（forge.js `72A7FB52…`、self-reflect.js `512A846C…`、index.js `D761A3CE…`、bridge.js `8F29161C…`、commands.js `C0EF884C…`）；reload 后 `{"stage":"enable","changed":false,"application":"applied","warnings":[]}`。
+- 隔离环境单测（临时 HOME，不碰真库）：加两条技能 → `match("化学配平")` 命中「配平氧化还原反应」、`match("英语单词")` 命中「背单词不靠抄写」、`match("无关天气")` 返回 `[]`；同名覆盖、`removeSkill` 都正常。
+- 真库：`/status` 出现 `forge={"count":0,…}`、`selfReflect={"count":0,…}`；`shouldReflect` 为 `due:true`，生成 5 句自省并落盘 `reflect-log.json`；随后 `forge.count=2`、`selfReflect.count=1`。
+- 注入侧决定性证据（同一轮内可见）：出现「【2026-12-02 的自省】」5 条与「【已固化的技能】」2 条；境界从「筑基圆满（距金丹 67%）」变成「筑基圆满（距金丹 71%）」，`悟 0/12` → `悟 3/12`。
+
+**未验证**
+- `/shared-memory skill …` 与 `/shared-memory reflect …` 这两组命令分支只做了静态检查（`--check`）与 import 级验证，没在真实会话里敲过。
+- `maybeDailyReflect` 挂在 `agent/turn` 上，只有当天的第一轮对话之后才会被调用；本次第一篇自省是脚本直接调的，不是它自动触发的。
+- `renderMatchedSkills` 命中展开还没接进注入（现在只注摘要），要等命中场景实测后再决定接不接。
+
