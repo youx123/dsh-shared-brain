@@ -1578,3 +1578,38 @@ GPU 视频层（抓出来只有 DOM 气泡、没有宠物像素），所以「�
 - `maybeDailyReflect` 挂在 `agent/turn` 上，只有当天的第一轮对话之后才会被调用；本次第一篇自省是脚本直接调的，不是它自动触发的。
 - `renderMatchedSkills` 命中展开还没接进注入（现在只注摘要），要等命中场景实测后再决定接不接。
 
+## 2026-12-03 补充 41：技能从「写了不调用」到「命中即展开」，行/悟不再掉档
+
+**现象**
+- 技能库有 2 条、`skills.json` 的 `hits` 全是 0；境界「悟」卡在 3/12 不动。
+- 「行」在 1 和 0 之间来回跳：刚主动出声一次变 1，插件一重载又回 0。
+
+**根因**
+1. `forge.js` 早就写好了 `matchSkills` / `renderMatchedSkills`，但**全库没有一处调用** —— 注入只走 `renderSkillDigest()` 注摘要，步骤永远不展开，`bumpSkillHits` 也就没人调，`hits` 恒为 0。
+2. `cultivationNow()` 里 `forge` 只算「技能条数 + 自省篇数」，相当于奖励囤积而不奖励使用。
+3. 「行」取 `proactiveStatus().lastFiredAt > 0`，而 `stats.lastFiredAt` 只活在内存：`restoreDailyStats()` 只恢复 fired/skipped/sameDirSkipped，发声后也没有立即 flush。重载即归零。
+
+**改法**
+- `lib/forge.js` 新增 `skillHitTotal()`（所有技能 hits 之和）与 `takeMatchedSkills(text)`（返回 `{ text, ids }`，纯函数不写盘）。
+- `lib/index.js`
+  - `cultivationNow()` 的 forge 改为 `skillCount() + reflectEntryCount() + min(skillHitTotal(), skillCount() * 3)` —— 命中封顶「技能数 × 3」，一条技能用过三次就算吃透，避免反复聊同一件事刷分。
+  - 新增 `takeSkillForPrompt(text)`：命中就展开步骤并 `bumpSkillHits(id)`，用 `lastSkillCallKey`（用户话前 60 字 + 命中 id 列表）去重，防止一轮里提示词组装多次而重复计分。
+  - `RECALL_SECTION` 的 text 回调改成 `parts = [rendered, skills].filter(Boolean)`：这一轮可能没召回记忆，但技能命中也该展开。
+- `lib/proactive.js`
+  - `stats` 新增 `everFiredAt`（历史上第一次真自主出声的时刻，跨天不清）。
+  - `flushDailyStats` 写入 `lastFiredAt` / `everFiredAt`；`restoreDailyStats` 先恢复 `everFiredAt`（不受当日 day 限制），再按当日恢复 fired/skipped。
+  - 发声成功后 `stats.everFiredAt ||= now` 并 `flushDailyStats(true)`（发声是低频事件，当场落盘）。
+  - `proactiveStatus()` 暴露 `everFiredAt`。
+- `lib/index.js` 的 `voice` 判定改为 `runtime.everFiredAt ?? runtime.lastFiredAt`。
+
+**验证**
+- 语法：`proactive.js` / `index.js` / `forge.js` 均 `node --check` exit=0；仓库与安装产物 MD5 一致，reload 返回 applied。
+- 「行」持久化：`runProactive` 触发一次 → `kv.proactiveStats = {"day":"2026-12-03","fired":1,"skipped":0,"lastFiredAt":1796262771518,"everFiredAt":1796262771518}`；连续 reload 两次后 `cultivation.metrics.voice` 仍为 1、境界保持 88%（改前会掉回 0 / 71%）。
+- 技能命中（直接 import `forge.js`，四种真措辞）：「插件改了但没生效」→ 命中「插件改了但线上没生效」6 步；「插件改完 lib 代码刷新界面行为没变」→ 命中；「插件改完线上没生效怎么办」→ 命中；「401 挡住了」→ 命中「插件 HTTP 路由被 401/403 挡掉」5 步；「今天天气怎么样」→ 空，不误命中。
+- 化形补库：从这几天的排查再固化 3 条（记忆时间戳被批量压平 7 步、主动互动一直不出声 5 步、DSH 界面图片显示「无法预览」4 步），技能 2 → 5 条；境界「悟」3 → 6、`筑基圆满` 88% → 92%，注入清单同轮刷新为 5 条。
+
+**未验证**
+- 真实对话里的命中计数还没观察到：需要用户说出能命中技能的句子，才会看到 `hits +1` 与 `悟` 逐年累加（上面是用 import 直调验证的匹配行为）。
+- 「悟」到 12 的路径：5 条技能 + 1 篇自省 = 6，命中封顶 15，理论上可到 21；但需要真实使用才会涨，仍取决于平时说不说这类话。
+
+
