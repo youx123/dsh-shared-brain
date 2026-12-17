@@ -1613,3 +1613,48 @@ GPU 视频层（抓出来只有 DOM 气泡、没有宠物像素），所以「�
 - 「悟」到 12 的路径：5 条技能 + 1 篇自省 = 6，命中封顶 15，理论上可到 21；但需要真实使用才会涨，仍取决于平时说不说这类话。
 
 
+
+## 2026-12-17 补充 42：审计 6 条修复（SSRF / 写盘顺序 / busy_timeout / 桌宠崩溃退避 / 调参跳过口径 / 学习额度快照）
+
+**现象**
+- 12-09 审计发现 6 个问题：SSRF 内网判断可被 IPv6 映射写法绕过；写库失败时 `json_seen` 已被提前记为「已同步」导致外部改动被忽略；SQLite 无 busy_timeout 并发写报错丢写；桌宠渲染进程崩溃退避计数每次加载成功就清零，「三次停手」永远触发不了、且停手后 hide 窗口但进程还在（宿主看门狗以为健康）；主动互动每个会话每 15 分钟 tick 累加 skipped，调参据此把间隔一路推到 60 分钟；联网学习写回用的是配额检查前的旧快照，并发下额度计数会丢。
+
+**改法**
+- `lib/web-learn.js`：重写 `isPrivateHost` + `parseIPv4`/`isPrivateIPv4`/`parseIPv6Groups`，解析失败按内网拦；覆盖 ::/::1、fc00::/7、fe80::/10、fec0::/10、ff00::/8、IPv4 映射 `::ffff:0:0/96`、IPv4 兼容、NAT64 `64:ff9b::/96`、6to4 `2002::/16`、Teredo `2001:0::/32`。
+- `lib/db.js`：`openDb` 加 `PRAGMA busy_timeout = 5000`。
+- `lib/store.js`：`json_seen` 改为库同步成功后（`syncEntries` 后）才写，冲突路径同样后置。
+- `lib/proactive.js`：`skip()` 在 tick 内只置 `tickSkipAggregate.skipped = true`，tick 外才 `stats.skipped += 1`；`nudgeAgent` 的 silent 分支改调 `skip(SKIP_REASON.silent)`；`tick()` 的 `finally` 里若本 tick 有跳过且本轮未发声，只加一次 `stats.skipped`。
+- `lib/index.js`：`learnForTurn` 写回改为 `getValue('learnState') ?? latestState` 再 `bumpState`。
+- 桌宠 `runtime/desktop/main.js`：新增 `crashResetTimer`，加载后稳定存活 60 秒才清零 `crashReloads`；崩溃时清计时器；`>3` 次 `app.exit(1)` 交给宿主重启；`closed` 清计时器。
+
+**验证**
+- 5 个 lib 文件 `node --check` exit=0；`runtime/desktop/main.js` `node --check` exit=0；5 文件仓库与安装目录 MD5 一致。
+- 全量 66 个测试文件：`TOTAL=66 FAILED=0`（其中 4 个旧断言已按现行行为/日期无关化更新：emoji 本地路径、emotion 首轮沉默不扣分、emotion-writeback 改为动态今天日期、audit-batch2 Origin null 放行）。
+- 新增 `tests/proactive-skip-aggregate.test.mjs` 覆盖调参跳过口径。
+
+**未验证**
+- 桌宠崩溃 4 次退出交给宿主重启未在真机上连续触发验证（语法与 diff 已核）。
+- reload 后运行时行为待观察。
+
+## 2026-12-17 补充 43：反思→技能闭环（skill-forge）
+
+**现象**
+- 自省产出的教训和改进建议散在知识库/建议列表里，不会自动沉淀成可复用技能；技能库只能手动 add / 从复盘里手工固化，长期 0 命中也没有降权机制。
+
+**改法**
+- 新增 `lib/skill-forge.js`：读信号（proposals、教训条目、高命中知识）→ 走 `ctx.llm.stream` 让模型提炼技能候选（name/when/steps/confidence/evidence）→ 按阈值 `autoAccept` 自动入库、`minConfidence` 以上进待确认队列（上限 20 条）→ `sweepStaleSkills` 把 `staleDays` 内 0 命中且从未使用的技能标 dormant。每日额度 `perDay`（默认 2）。导出 `runSkillForge` / `maybeForgeSkills` / `acceptPendingCandidate` / `rejectPendingCandidate` / `skillForgeStatus`。
+- `lib/forge.js`：技能字段扩展 `confidence/evidence/lastUsedAt/dormant`；`bumpSkillHits` 更新 `lastUsedAt`；`matchSkills` 跳过 dormant；`skillCount`/`renderSkillDigest` 只算活跃技能；`forgeStatus` 返回 active/dormant 计数。
+- `lib/index.js`：`agent/turn-stopping` 里异步 `maybeForgeSkills`；注册 `setForgeRunner`；status 增加 `skillForge`。
+- `lib/commands.js`：`/shared-memory skill forge|pending|accept <id>|reject <id>`。
+- `lib/bridge.js`：快照增加 `skillForge`。
+- 新增 `tests/skill-forge.test.mjs`（43 项断言）。
+
+**验证**
+- 单测：`tests/skill-forge.test.mjs` 43/43 通过；全量 67 个测试文件逐文件跑 `PASS=67 FAIL=0`。
+- 语法：改动文件 `node --check` 全部 exit=0。
+- 打包与装载：版本 0.10.47；`vendor\dsh-shared-brain-0.10.47.tgz`（158 文件）；profile 依赖与 pnpm-lock 已指向 0.10.47 并更新 integrity；`plugin_manager set_plugin(include:shared-brain, enabled=true)` 返回 applied。
+- 重载后 GET `/api/dsh-shared-brain/status`：出现 `skillForge={"enabled":true,"perDay":2,"used":0,"left":2,"autoAccept":0.75,"minConfidence":0.4,"staleDays":30,"lastAt":0,"pending":0}`；`forge` 5 条技能均带新字段 `confidence:0,evidence:[],lastUsedAt:0`、`dormant:false`。
+
+**未验证**
+- 真实 turn-stopping 触发下模型自动提炼出技能并入库/进待确认队列的完整链路尚未在真实对话里观察到（单测用假模型覆盖解析/应用逻辑）。
+- 尚未发 GitHub release（0.10.47 仅本地打包）。

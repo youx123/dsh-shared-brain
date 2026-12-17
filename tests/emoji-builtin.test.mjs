@@ -120,16 +120,22 @@ group("提示词片段")
 await test("off 模式不给表情", () => {
   eq(B.renderBuiltinEmojiHint({ mode: "off", limit: 3, keys: ["hug"] }, 59635), "")
 })
-await test("没有端口就不给（拿不到端口别瞎编）", () => {
-  eq(B.renderBuiltinEmojiHint({ mode: "auto", limit: 3, keys: ["hug"] }, 0), "")
-  eq(B.renderBuiltinEmojiHint({ mode: "auto", limit: 3, keys: ["hug"] }, undefined), "")
+await test("没有端口也照给（2026-12-01 起用本地路径，不需要端口）", () => {
+  const hugFile = B.resolveBuiltinAsset("hug")
+  ok(hugFile, "hug 素材该能解析")
+  for (const port of [0, undefined, 59635]) {
+    const hint = B.renderBuiltinEmojiHint({ mode: "auto", limit: 3, keys: ["hug"] }, port)
+    ok(hint.includes("<" + hugFile + ">"), `本地路径没给出来（port=${port}）：` + hint)
+  }
 })
 await test("候选摆出来最多 6 张，上限只写在说明里", () => {
-  // 2026-11-10：alt 改成「中文名·用途」，所以这里只认图片 URL 和文案。
+  // 2026-11-10：alt 改成「中文名·用途」；2026-12-01：图从 http 外链改成本地绝对路径。
   const hint = B.renderBuiltinEmojiHint({ mode: "auto", limit: 2, keys: ["hug", "sigh", "cheer"] }, 59635)
-  ok(hint.includes("/api/dsh-shared-brain/emoji/hug.gif)"), "缺抱抱 markdown：" + hint)
-  ok(hint.includes("/api/dsh-shared-brain/emoji/sigh.gif)"), "缺好累 markdown：" + hint)
-  ok(hint.includes("/api/dsh-shared-brain/emoji/cheer.gif)"), "候选里的第三张也该摆出来")
+  for (const key of ["hug", "sigh", "cheer"]) {
+    const file = B.resolveBuiltinAsset(key)
+    ok(file, `${key} 素材该能解析`)
+    ok(hint.includes("<" + file + ">"), `缺 ${key} 本地 markdown：` + hint)
+  }
   ok(hint.includes("一轮最多 2 个"), "没说明上限")
 })
 await test("候选超过 6 个只摆 6 张", () => {

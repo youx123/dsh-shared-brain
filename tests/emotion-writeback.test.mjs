@@ -40,7 +40,11 @@ const check = (name, cond, extra = '') => {
 
 function seed() {
   const store = EMO.readEmotionStore()
-  store.judgeLog = { day: '2026-11-12', count: 3, skipped: 0, failed: 0, lastError: '' }
+  // 用今天（本地时区）而不是写死日期：noteMoodJudge 跨天会归零，写死的旧日期会让断言随日历过期。
+  const now = new Date()
+  const pad = (n) => String(n).padStart(2, '0')
+  const today = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
+  store.judgeLog = { day: today, count: 3, skipped: 0, failed: 0, lastError: '' }
   EMO.writeEmotionStore(store)
 }
 

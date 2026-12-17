@@ -671,9 +671,15 @@ test("被晾着会记一笔轻微失落", () => {
   const out = E.applyMoodDelta(state, { moodDelta: 0, dims: {}, reason: "老大没接话", confidence: 60, silence: true }, { now: 1000 })
   ok(out.silence === true, "要标成沉默轮")
   eq(state.silentTurns, 1, "累计一次没接话")
-  ok(state.mood < before, "心情该往下走一点")
-  ok(state.mood === before - 1, "只走一点，不该大降")
+  // 2026-11-18 起：第一次沉默只记录、不扣分（老大反馈「心情一直在掉」）。
+  eq(state.mood, before, "第一次只记一笔、不扣分")
   eq(state.timeline[state.timeline.length - 1].kind, "silence", "轨迹里记沉默")
+  // 连续第二次才扣，且幅度减半。
+  const before2 = state.mood
+  E.applyMoodDelta(state, { moodDelta: 0, dims: {}, reason: "老大还没接话", confidence: 60, silence: true }, { now: 2000 })
+  eq(state.silentTurns, 2, "连续第二次累计")
+  ok(state.mood < before2, "连续第二次心情该往下走一点")
+  ok(state.mood === before2 - 0.5, "只走半格，不该大降")
 })
 
 test("正常的一轮不会动 silentTurns", () => {

@@ -85,7 +85,9 @@ check(
 )
 check('Origin 是 localhost → 放行', isSameSiteRequest(req({ origin: 'http://localhost:50618' })) === true)
 check('Origin 是外站 → 拒', isSameSiteRequest(req({ origin: 'http://evil.example' })) === false)
-check('Origin: null → 拒（沙箱 iframe 会发这个）', isSameSiteRequest(req({ origin: 'null' })) === false)
+// 2026-11-18 改：桌面端 file:// 页面发的 Origin 就是字符串 "null"，当时为了桌面端点能用放行了；
+// 现在防线仍是「只收 POST + application/json」（跨站预检过不去）。
+check('Origin: null → 放行（桌面 file:// 会发这个，2026-11-18 起）', isSameSiteRequest(req({ origin: 'null' })) === true)
 check('Origin 空串 → 拒', isSameSiteRequest(req({ origin: '' })) === false)
 check(
   'sec-fetch-site 说 same-origin 但 Origin 是外站 → 以 sec-fetch-site 为准放行（浏览器自己发的，可信）',
