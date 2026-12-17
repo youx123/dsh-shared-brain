@@ -1658,3 +1658,24 @@ GPU 视频层（抓出来只有 DOM 气泡、没有宠物像素），所以「�
 **未验证**
 - 真实 turn-stopping 触发下模型自动提炼出技能并入库/进待确认队列的完整链路尚未在真实对话里观察到（单测用假模型覆盖解析/应用逻辑）。
 - 尚未发 GitHub release（0.10.47 仅本地打包）。
+
+## 2026-12-17 补充 44：三条增强（知识主题补录 / 技能命中统计与闲置休眠 / 反思驱动调参）
+
+**现象**
+- ① 知识召回按词面打分：问题里明明点了书名或主题词，但条目正文措辞对不上就一条都捞不到，知识索引里摆着也看不见。
+- ② 技能库只看得到「几条」，分不出「天天用」和「写完躺平」；0 命中的旧规则要等很久才休眠。
+- ③ 调参只盯运行时统计，30 条自我改进建议（空输入别长答、沉默别硬凑、状态别空口说完成）从来没进过调参判断。
+
+**改法**
+- ① `lib/knowledge.js` 新增 `topicRecall(items, query, { limit, perSource })`：按书名/主题词/标签粗匹配，返回 `{ hits, matched }`；太泛的词、太短的查询不触发；归档条目不参与。`lib/index.js` 的 `recallFor` 在词面召回之后调用 `topicRecall` 补录（已出现的条目不重复，`result.topicRecall = { matched, added }`）；`lib/weighted-recall.js` 渲染时标注「经主题补录」。
+- ② `lib/forge.js` 新增 `skillUsageStats(now)`：总数/活跃/休眠/用过/从未用/近 7 天用过/总命中/最长闲置天数/top5，`forgeStatus` 带 `usage`；`lib/skill-forge.js` 的 `sweepStaleSkills` 改为「0 命中且从未用过 → `staleDays` 休眠；用过但闲置 ≥ 3 倍观察期 → 休眠」，近期用过的不会误伤；`skillForgeStatus` 带 `usage`。
+- ③ `lib/auto-tune.js` 新增 `collectReflectionHints(proposals)`：把改进建议关键词映射到 `intervalMs`（主动太频繁/太少）、`judgePerDay`（判定太严/漏判）、`learnPerDay`（额度不够/用不完），按 `count` 加权；`planTuning` 读 `proposals`，每条建议按文本指纹只消费一次（`last.reflectionSeen`），同一旋钮两个方向冲突时不动并记 note，反思触发同样受 `TUNE_LIMITS` 硬边界约束。
+- 新增 `tests/enhance-1217.test.mjs`（主题补录 8 项 + 技能统计/休眠 7 项 + 反思调参 9 项，共 24 项断言）。
+
+**验证**
+- `tests/enhance-1217.test.mjs`：24/24 通过；全量 67 个测试文件（排除 `tools.test.mjs`）逐文件跑 `total=67 failed=0`。
+- 改动文件 `node --check` 全部 exit=0。
+
+**未验证**
+- 真实对话下主题补录与反思调参的在线效果（今日未触发调参）；0.10.48 本地打包与重载后的 status/recall 观察待补。
+- 尚未发 GitHub release。
