@@ -1679,3 +1679,20 @@ GPU 视频层（抓出来只有 DOM 气泡、没有宠物像素），所以「�
 **未验证**
 - 真实对话下主题补录与反思调参的在线效果（今日未触发调参）；0.10.48 本地打包与重载后的 status/recall 观察待补。
 - 尚未发 GitHub release。
+
+## 2026-12-18 补充 45：0.10.48 主题补录未定义变量（KNOWLEDGE_MODULE / logger）与同类排查
+
+**现象**
+- 0.10.48 引入 `topicRecall` 后，带主题词的消息触发补录时抛 `KNOWLEDGE_MODULE is not defined`；`recallFor` 的 catch 里又用了未定义的 `logger`，把原始错误盖成「logger is not defined」，每轮在调模型前就失败。
+
+**改法**
+- `lib/index.js`：从 `./knowledge.js` 补 import `KNOWLEDGE_MODULE`；`recallRendered` / `recallFor` / `recallPreview` 补 `logger` 参数（默认 `null`，`recallFor` 默认 `console`），调用点透传；主题补录的 `module`/`label` 改用 `KNOWLEDGE_MODULE` / `MODULE_LABELS[KNOWLEDGE_MODULE]`。
+- 新增 `tests/topic-recall-preview.test.mjs`：正文不含书名、只靠标签/来源触发主题补录，断言 `recallPreview` 不报错且能捞回条目。
+- 同类排查：ESLint `no-undef` 扫共享大脑 `lib` 与桌宠 `lib`/`runtime`，全部 0 命中。
+
+**验证**
+- `node --check` 通过；ESLint `no-undef` 0 错；全量 67 个旧测试文件 + 新回归测试 2/2 均通过。
+- 独立临时 `DSH_HOME` 回归：`recallPreview('请问还记得都江堰怎么分水的吗')` 返回命中 `topic1`。
+
+**未验证**
+- 需完全退出 DSH 重启加载新代码后，用原会话重试；尚未发 GitHub release。
