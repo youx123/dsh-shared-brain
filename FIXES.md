@@ -1696,3 +1696,19 @@ GPU 视频层（抓出来只有 DOM 气泡、没有宠物像素），所以「�
 
 **未验证**
 - 需完全退出 DSH 重启加载新代码后，用原会话重试；尚未发 GitHub release。
+
+## 2026-12-18 补充 46：DSH 0.3.0-rc.4 适配与两插件安全/健壮性修复
+
+**改了什么**
+- `lib/commands.js`：兼容 rc.4 命令回调的 `rawInput` 字符串（新增 `splitCommandInput`/`commandArgs`），返回 `kind` 统一为 `success`（rc.4 已不接受 `ok`）。
+- `lib/bridge.js`：`isSameSiteRequest` 对缺失 Origin 或 `Origin: null` 一律拒绝，不再把无来源请求当同源。
+- `lib/web-learn.js`：抓取改为固定 IP 的 `pinnedGet`（自定 lookup），每一跳重定向都重新做 SSRF 校验，避免 DNS rebinding 与重定向绕过。
+- `lib/remote-sync.js`：`startRemoteSync` 的 kickoff 定时器存句柄，`stopRemoteSync` 时清掉，避免停掉后还触发同步。
+- 新增 `tests/rc4-compat.test.mjs`，更新 `tests/audit-batch2-1112.test.mjs`。
+
+**验证**
+- `node --check` 全过；共享大脑 69 个测试文件（排除会做 release dry-run 的 `tools.test.mjs`）100/100 通过。
+- 热重载后实测：`GET /api/dsh-shared-brain/status` 200；带 `Origin: null` 403 forbidden。
+
+**未验证 / 说明**
+- 未发 GitHub release，未推送 tag；本地提交待发版指令。
